@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ReceiptText,
   Search,
@@ -8,6 +9,8 @@ import {
   XCircle,
   Printer,
   RefreshCw,
+  CreditCard,
+  CheckCircle2,
 } from 'lucide-react';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -19,10 +22,12 @@ import { Input } from '../../components/common/Input.jsx';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { ThermalReceiptModal } from '../../components/pos/ThermalReceiptModal.jsx';
+import { PaymentModal } from '../../components/pos/PaymentModal.jsx';
 
 export const Orders = () => {
   const { restaurant, activeBranch, isAdmin } = useAuth();
   const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -38,6 +43,7 @@ export const Orders = () => {
   const [cancelModalOrder, setCancelModalOrder] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
   const [receiptOrder, setReceiptOrder] = useState(null);
+  const [settleOrder, setSettleOrder] = useState(null);
   const [cancelling, setCancelling] = useState(false);
 
   const fetchOrders = useCallback(async () => {
@@ -66,6 +72,46 @@ export const Orders = () => {
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  // Handle Stripe Checkout return
+  useEffect(() => {
+    const sessionId = searchParams.get('session_id');
+    const stripeStatus = searchParams.get('status');
+
+    if (sessionId && stripeStatus === 'success') {
+      const verifyStripeSession = async () => {
+        try {
+          toast.info('Verifying Stripe payment with gateway...');
+          const res = await api.get(`/payments/stripe/session/${sessionId}`);
+          if (res.success && res.isPaid) {
+            toast.success(`Payment for Order #${res.order?.orderNumber || ''} verified successfully via Stripe!`);
+            if (res.order) {
+              setReceiptOrder(res.order);
+            }
+            fetchOrders();
+          } else {
+            toast.warning('Payment verification is pending or incomplete.');
+          }
+        } catch (err) {
+          toast.error(err.message || 'Failed to verify Stripe payment');
+        } finally {
+          const newParams = new URLSearchParams(searchParams);
+          newParams.delete('session_id');
+          newParams.delete('status');
+          newParams.delete('orderId');
+          setSearchParams(newParams, { replace: true });
+        }
+      };
+      verifyStripeSession();
+    } else if (stripeStatus === 'cancelled') {
+      toast.warning('Stripe Checkout was cancelled. Order remains unpaid.');
+      const newParams = new URLSearchParams(searchParams);
+      newParams.delete('session_id');
+      newParams.delete('status');
+      newParams.delete('orderId');
+      setSearchParams(newParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams, fetchOrders, toast]);
 
   const handleCancelOrder = async () => {
     if (!cancelModalOrder) return;
@@ -228,6 +274,17 @@ export const Orders = () => {
                       <Badge size="sm">{order.paymentStatus}</Badge>
                     </td>
                     <td className="px-5 py-3.5 text-right space-x-1.5 whitespace-nowrap">
+                      {order.paymentStatus !== 'paid' && order.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => setSettleOrder(order)}
+                          className="p-1.5 rounded-lg text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 transition-colors"
+                          title="Settle Bill (Stripe / Cash)"
+                        >
+                          <CreditCard className="w-4 h-4" />
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => setSelectedOrder(order)}
@@ -375,6 +432,23 @@ export const Orders = () => {
                 <span>{currencySymbol} {selectedOrder.grandTotal}</span>
               </div>
             </div>
+
+            {selectedOrder.paymentStatus !== 'paid' && selectedOrder.status !== 'cancelled' && (
+              <div className="pt-2 flex justify-end">
+                <Button
+                  size="sm"
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white border-transparent"
+                  icon={CreditCard}
+                  onClick={() => {
+                    const orderToSettle = selectedOrder;
+                    setSelectedOrder(null);
+                    setSettleOrder(orderToSettle);
+                  }}
+                >
+                  Settle Bill / Pay with Stripe
+                </Button>
+              </div>
+            )}
           </div>
         </Modal>
       )}
@@ -414,6 +488,20 @@ export const Orders = () => {
           isOpen={!!receiptOrder}
           onClose={() => setReceiptOrder(null)}
           order={receiptOrder}
+        />
+      )}
+
+      {/* Payment Settlement Modal */}
+      {settleOrder && (
+        <PaymentModal
+          isOpen={!!settleOrder}
+          onClose={() => setSettleOrder(null)}
+          orderData={settleOrder}
+          currencySymbol={currencySymbol}
+          onPaymentSuccess={() => {
+            setSettleOrder(null);
+            fetchOrders();
+          }}
         />
       )}
     </div>

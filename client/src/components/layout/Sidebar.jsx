@@ -16,7 +16,7 @@ import {
   Users,
   Settings,
   X,
-  Sparkles,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -146,7 +146,16 @@ export const Sidebar = ({ isOpen, onClose }) => {
         </div>
 
         {/* Footer User Info */}
-        <div className="p-3 border-t border-forest-900 bg-forest-950/80">
+        <div className="p-3 border-t border-forest-900 bg-forest-950/80 space-y-2">
+          {isAdmin && (
+            <NavLink
+              to="/admin"
+              className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-forest-900 text-ivory-100 hover:bg-forest-800 border border-forest-700 transition-colors"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-terracotta-400" />
+              <span>Open Admin Portal</span>
+            </NavLink>
+          )}
           <div className="flex items-center gap-3 p-2 rounded-xl bg-forest-900/50 border border-forest-800/80">
             <div className="w-8 h-8 rounded-lg bg-terracotta-500/20 text-terracotta-300 font-bold flex items-center justify-center text-xs border border-terracotta-500/30">
               {user?.name ? user.name[0].toUpperCase() : 'U'}

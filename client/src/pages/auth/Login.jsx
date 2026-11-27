@@ -1,163 +1,158 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { Store, Lock, Mail, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
+import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
+import { Lock, Mail, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { useToast } from '../../context/ToastContext.jsx';
 import { Input } from '../../components/common/Input.jsx';
 import { Button } from '../../components/common/Button.jsx';
 
 export const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
   const { login } = useAuth();
-  const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
 
-  const from = location.state?.from?.pathname || '/dashboard';
+  const isExpired = searchParams.get('expired') === 'true';
+  const isReset = searchParams.get('reset') === 'true';
+  const from = location.state?.from?.pathname;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password) {
-      toast.warning('Please enter your email and password');
+    setErrorMsg('');
+
+    if (!email.trim() || !password) {
+      setErrorMsg('Please enter both your email address and password.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await login(email, password);
-      toast.success(`Welcome back, ${res.user.name}!`);
-      
-      // If user is kitchen staff, route directly to kitchen display
+      const res = await login(email.trim(), password);
       if (res.user.role === 'kitchen') {
         navigate('/kitchen', { replace: true });
       } else if (res.user.role === 'cashier') {
         navigate('/pos', { replace: true });
-      } else {
+      } else if (from && !from.startsWith('/admin')) {
         navigate(from, { replace: true });
+      } else {
+        navigate('/dashboard', { replace: true });
       }
     } catch (err) {
-      toast.error(err.message || 'Login failed');
+      setErrorMsg(err.message || 'Invalid email or password.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Quick Demo Account Selector for evaluator
-  const fillDemoAccount = (demoEmail, demoPassword) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-  };
-
   return (
-    <div className="min-h-screen bg-ivory-100 flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
-      {/* Decorative Warm Accents */}
-      <div className="absolute top-0 right-0 -mt-12 -mr-12 w-96 h-96 bg-forest-100/60 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-0 left-0 -mb-12 -ml-12 w-96 h-96 bg-terracotta-100/50 rounded-full blur-3xl pointer-events-none" />
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10">
-        <div className="flex justify-center">
-          <div className="w-14 h-14 rounded-2xl bg-forest-900 flex items-center justify-center border-2 border-forest-800 shadow-xl">
-            <span className="font-heading font-extrabold text-2xl text-terracotta-400">S</span>
+    <div className="min-h-screen bg-charcoal-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="flex items-center justify-center gap-2.5">
+          <div className="w-9 h-9 rounded-lg bg-forest-900 flex items-center justify-center border border-forest-800">
+            <span className="font-heading font-bold text-lg text-ivory-50">S</span>
           </div>
+          <span className="font-heading font-bold text-xl tracking-tight text-charcoal-950">
+            Servora
+          </span>
         </div>
-        <h2 className="mt-4 text-center text-3xl font-extrabold font-heading text-forest-950">
-          Servora
-        </h2>
-        <p className="mt-1 text-center text-xs font-medium text-charcoal-600">
-          Restaurant Operations, Made Simpler.
+
+        <h1 className="mt-6 text-center text-2xl font-bold font-heading text-charcoal-950 tracking-tight">
+          Sign in to your workspace
+        </h1>
+        <p className="mt-1.5 text-center text-sm text-charcoal-600">
+          Restaurant staff portal for POS, Kitchen Display, and Floor Operations
         </p>
       </div>
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10 px-4 sm:px-0">
-        <div className="bg-white py-8 px-6 sm:px-10 rounded-3xl border border-ivory-300 shadow-xl">
-          <form className="space-y-4" onSubmit={handleSubmit}>
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-6 sm:px-8 rounded-xl border border-charcoal-200 shadow-sm">
+          {isExpired && !errorMsg && (
+            <div className="mb-5 flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>Your session has expired. Please sign in again to continue.</span>
+            </div>
+          )}
+
+          {isReset && !errorMsg && (
+            <div className="mb-5 flex items-start gap-2.5 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>Your password has been updated. Sign in with your new credentials.</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mb-5 flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <form className="space-y-5" onSubmit={handleSubmit} autoComplete="on" noValidate>
             <Input
-              label="Email Address"
+              label="Work Email"
+              name="email"
               type="email"
-              placeholder="e.g. admin@lahoregrill.pk"
+              autoComplete="username"
+              placeholder="name@restaurant.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               icon={Mail}
               required
             />
 
-            <Input
-              label="Password"
-              type="password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              icon={Lock}
-              required
-            />
-
-            <div className="pt-2">
-              <Button
-                type="submit"
-                loading={loading}
-                className="w-full"
-                size="lg"
-                icon={ArrowRight}
-              >
-                Sign In to Workspace
-              </Button>
+            <div>
+              <Input
+                label="Password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                icon={Lock}
+                required
+              />
+              <div className="mt-1.5 flex justify-end">
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-forest-800 hover:text-forest-950 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
             </div>
+
+            <Button
+              type="submit"
+              loading={loading}
+              className="w-full rounded-lg"
+              size="md"
+            >
+              Sign In
+            </Button>
           </form>
 
-          {/* Quick Demo Logins Helper */}
-          <div className="mt-6 pt-6 border-t border-ivory-200">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-charcoal-700 mb-2.5">
-              <Sparkles className="w-3.5 h-3.5 text-terracotta-500" />
-              <span>One-Click Demo Credentials:</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => fillDemoAccount('admin@lahoregrill.pk', 'Admin@1234')}
-                className="p-2 text-left rounded-xl bg-forest-50 hover:bg-forest-100 border border-forest-200 transition-colors"
-              >
-                <div className="font-bold text-forest-900">Restaurant Admin</div>
-                <div className="text-[10px] text-forest-700">Full Access</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => fillDemoAccount('manager.gulberg@lahoregrill.pk', 'Manager@1234')}
-                className="p-2 text-left rounded-xl bg-ivory-100 hover:bg-ivory-200 border border-ivory-300 transition-colors"
-              >
-                <div className="font-bold text-charcoal-900">Branch Manager</div>
-                <div className="text-[10px] text-charcoal-600">Gulberg Branch</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => fillDemoAccount('cashier@lahoregrill.pk', 'Cashier@1234')}
-                className="p-2 text-left rounded-xl bg-ivory-100 hover:bg-ivory-200 border border-ivory-300 transition-colors"
-              >
-                <div className="font-bold text-charcoal-900">Cashier</div>
-                <div className="text-[10px] text-charcoal-600">POS Billing</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => fillDemoAccount('kitchen@lahoregrill.pk', 'Kitchen@1234')}
-                className="p-2 text-left rounded-xl bg-terracotta-50 hover:bg-terracotta-100 border border-terracotta-200 transition-colors"
-              >
-                <div className="font-bold text-terracotta-900">Kitchen Chef</div>
-                <div className="text-[10px] text-terracotta-700">Live KDS</div>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 text-center text-xs text-charcoal-600">
-            Need to register a new restaurant?{' '}
-            <Link to="/register-restaurant" className="font-bold text-forest-800 hover:underline">
-              Create Restaurant
+          <div className="mt-6 pt-5 border-t border-charcoal-100 flex items-center justify-between text-xs text-charcoal-600">
+            <span>New to Servora?</span>
+            <Link
+              to="/register-restaurant"
+              className="font-semibold text-forest-800 hover:text-forest-950 hover:underline"
+            >
+              Register a restaurant
             </Link>
           </div>
         </div>
+
+        <p className="mt-6 text-center text-xs text-charcoal-500">
+          Protected by Servora Tenant Security &amp; Session Isolation
+        </p>
       </div>
     </div>
   );

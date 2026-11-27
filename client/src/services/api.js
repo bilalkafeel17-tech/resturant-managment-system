@@ -1,20 +1,17 @@
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 /**
- * Universal API Request Wrapper with Token and Tenant Interceptors
+ * Universal API Request Wrapper
+ * Uses HTTP-only cookies (credentials: 'include') for session authentication
+ * and sends active branch context header.
  */
 export async function apiRequest(endpoint, options = {}) {
-  const token = localStorage.getItem('servora_token');
   const activeBranchId = localStorage.getItem('servora_active_branch_id');
 
   const headers = {
     'Content-Type': 'application/json',
     ...options.headers,
   };
-
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
 
   if (activeBranchId) {
     headers['x-branch-id'] = activeBranchId;
@@ -23,18 +20,20 @@ export async function apiRequest(endpoint, options = {}) {
   const config = {
     ...options,
     headers,
+    credentials: 'include',
   };
 
   if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData)) {
     config.body = JSON.stringify(options.body);
   }
 
-  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+  const url = endpoint.startsWith('http')
+    ? endpoint
+    : `${API_BASE}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
   try {
     const response = await fetch(url, config);
 
-    // Handle CSV or non-JSON downloads
     if (response.headers.get('content-type')?.includes('text/csv')) {
       return response.blob();
     }
@@ -51,12 +50,16 @@ export async function apiRequest(endpoint, options = {}) {
 
     return data;
   } catch (error) {
-    if (error.status === 401 && !endpoint.includes('/auth/login')) {
-      // Token expired or invalid
-      localStorage.removeItem('servora_token');
-      localStorage.removeItem('servora_user');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login?expired=true';
+    const isAuthEndpoint =
+      endpoint.includes('/auth/login') ||
+      endpoint.includes('/auth/admin/login') ||
+      endpoint.includes('/auth/me');
+
+    if (error.status === 401 && !isAuthEndpoint) {
+      const isAdminPath = window.location.pathname.startsWith('/admin');
+      const target = isAdminPath ? '/admin/login?expired=true' : '/login?expired=true';
+      if (window.location.pathname !== '/login' && window.location.pathname !== '/admin/login') {
+        window.location.href = target;
       }
     }
     throw error;

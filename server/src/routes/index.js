@@ -17,6 +17,7 @@ import expenseRoutes from './expenseRoutes.js';
 import reportRoutes from './reportRoutes.js';
 import staffRoutes from './staffRoutes.js';
 import auditRoutes from './auditRoutes.js';
+import adminRoutes from './adminRoutes.js';
 
 const router = express.Router();
 
@@ -48,5 +49,6 @@ router.use('/expenses', expenseRoutes);
 router.use('/reports', reportRoutes);
 router.use('/staff', staffRoutes);
 router.use('/audit', auditRoutes);
+router.use('/admin', adminRoutes);
 
 export default router;

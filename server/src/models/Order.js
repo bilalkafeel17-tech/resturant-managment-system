@@ -182,6 +182,9 @@ const orderSchema = new mongoose.Schema(
     cancelledAt: {
       type: Date,
     },
+    paidAt: {
+      type: Date,
+    },
     completedAt: {
       type: Date,
     },

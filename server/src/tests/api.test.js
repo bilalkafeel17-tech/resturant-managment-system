@@ -29,9 +29,9 @@ describe('1. Health Check Endpoint', () => {
 });
 
 describe('2. Authentication & RBAC', () => {
-  it('should log in as Restaurant Owner Admin successfully', async () => {
+  it('should log in as Restaurant Owner Admin successfully via Admin Portal', async () => {
     const res = await request(app)
-      .post('/api/auth/login')
+      .post('/api/auth/admin/login')
       .send({
         email: 'admin@lahoregrill.pk',
         password: 'Admin@1234',
@@ -49,7 +49,7 @@ describe('2. Authentication & RBAC', () => {
 
   it('should reject login with wrong password', async () => {
     const res = await request(app)
-      .post('/api/auth/login')
+      .post('/api/auth/admin/login')
       .send({
         email: 'admin@lahoregrill.pk',
         password: 'WrongPassword!',

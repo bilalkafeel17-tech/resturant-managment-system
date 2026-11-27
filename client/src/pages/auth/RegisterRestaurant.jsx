@@ -69,15 +69,18 @@ export const RegisterRestaurant = () => {
   };
 
   return (
-    <div className="min-h-screen bg-ivory-100 flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative">
-      <div className="sm:mx-auto sm:w-full sm:max-w-lg">
-        <div className="flex justify-center">
-          <div className="w-12 h-12 rounded-2xl bg-forest-900 flex items-center justify-center border border-forest-800 shadow-xl">
-            <span className="font-heading font-extrabold text-xl text-terracotta-400">S</span>
+    <div className="min-h-screen bg-charcoal-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-lg px-4 sm:px-0">
+        <div className="flex items-center justify-center gap-2.5">
+          <div className="w-9 h-9 rounded-lg bg-forest-900 flex items-center justify-center border border-forest-800">
+            <span className="font-heading font-bold text-lg text-ivory-50">S</span>
           </div>
+          <span className="font-heading font-bold text-xl tracking-tight text-charcoal-950">
+            Servora
+          </span>
         </div>
-        <h2 className="mt-4 text-center text-2xl font-bold font-heading text-forest-950">
-          Setup Your Restaurant
+        <h2 className="mt-5 text-center text-2xl font-bold font-heading text-charcoal-950">
+          Set up your restaurant
         </h2>
         <p className="mt-1 text-center text-xs text-charcoal-600">
           Step {step} of 3: {step === 1 ? 'Business Identity' : step === 2 ? 'Primary Branch' : 'Owner Account'}
@@ -85,14 +88,14 @@ export const RegisterRestaurant = () => {
 
         {/* Progress Bar */}
         <div className="mt-4 flex gap-2">
-          <div className={`h-1.5 flex-1 rounded-full ${step >= 1 ? 'bg-forest-800' : 'bg-ivory-300'}`} />
-          <div className={`h-1.5 flex-1 rounded-full ${step >= 2 ? 'bg-forest-800' : 'bg-ivory-300'}`} />
-          <div className={`h-1.5 flex-1 rounded-full ${step >= 3 ? 'bg-forest-800' : 'bg-ivory-300'}`} />
+          <div className={`h-1 flex-1 rounded-full ${step >= 1 ? 'bg-forest-800' : 'bg-charcoal-200'}`} />
+          <div className={`h-1 flex-1 rounded-full ${step >= 2 ? 'bg-forest-800' : 'bg-charcoal-200'}`} />
+          <div className={`h-1 flex-1 rounded-full ${step >= 3 ? 'bg-forest-800' : 'bg-charcoal-200'}`} />
         </div>
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-lg px-4 sm:px-0">
-        <div className="bg-white py-8 px-6 sm:px-10 rounded-3xl border border-ivory-300 shadow-xl">
+        <div className="bg-white py-8 px-6 sm:px-8 rounded-xl border border-charcoal-200 shadow-sm">
           <form onSubmit={step === 3 ? handleSubmit : handleNext} className="space-y-4">
             {/* Step 1: Restaurant Info */}
             {step === 1 && (

@@ -1,11 +1,25 @@
 import rateLimit from 'express-rate-limit';
 
 /**
+ * Strict Rate Limiter for Login & Password Reset (Brute-force protection)
+ */
+export const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many login attempts from this IP. Please try again in 15 minutes.',
+  },
+});
+
+/**
  * Strict Rate Limiter for Authentication and Checkout
  */
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 50, // Limit each IP to 50 requests per window
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -19,7 +33,7 @@ export const authLimiter = rateLimit({
  */
 export const apiLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 300, // Limit each IP to 300 requests per minute
+  max: 300,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

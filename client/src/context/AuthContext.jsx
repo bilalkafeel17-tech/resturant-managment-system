@@ -8,85 +8,78 @@ export const AuthProvider = ({ children }) => {
   const [restaurant, setRestaurant] = useState(null);
   const [branches, setBranches] = useState([]);
   const [activeBranch, setActiveBranch] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('servora_token') || null);
   const [loading, setLoading] = useState(true);
 
-  // Initialize and load authenticated session
+  const hydrateSession = useCallback((res) => {
+    setUser(res.user);
+    setRestaurant(res.restaurant || null);
+    setBranches(res.branches || []);
+
+    const savedBranchId = localStorage.getItem('servora_active_branch_id');
+    let selectedBranch = null;
+
+    if (savedBranchId && res.branches?.some((b) => b._id === savedBranchId)) {
+      selectedBranch = res.branches.find((b) => b._id === savedBranchId);
+    } else if (res.user?.branchId && res.branches?.some((b) => b._id === res.user.branchId)) {
+      selectedBranch = res.branches.find((b) => b._id === res.user.branchId);
+    } else if (res.branches && res.branches.length > 0) {
+      selectedBranch = res.branches[0];
+    }
+
+    if (selectedBranch) {
+      setActiveBranch(selectedBranch);
+      localStorage.setItem('servora_active_branch_id', selectedBranch._id);
+    } else {
+      setActiveBranch(null);
+    }
+  }, []);
+
+  // Initialize and restore authenticated session from HTTP-only cookie
   const refreshAuth = useCallback(async () => {
-    const savedToken = localStorage.getItem('servora_token');
-    if (!savedToken) {
+    try {
+      const res = await api.get('/auth/me');
+      if (res.success && res.user) {
+        hydrateSession(res);
+      } else {
+        setUser(null);
+      }
+    } catch {
       setUser(null);
       setRestaurant(null);
       setBranches([]);
       setActiveBranch(null);
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const res = await api.get('/auth/me');
-      if (res.success) {
-        setUser(res.user);
-        setRestaurant(res.restaurant);
-        setBranches(res.branches || []);
-
-        // Determine active branch
-        const savedBranchId = localStorage.getItem('servora_active_branch_id');
-        let selectedBranch = null;
-
-        if (savedBranchId && res.branches?.some((b) => b._id === savedBranchId)) {
-          selectedBranch = res.branches.find((b) => b._id === savedBranchId);
-        } else if (res.user.branchId && res.branches?.some((b) => b._id === res.user.branchId)) {
-          selectedBranch = res.branches.find((b) => b._id === res.user.branchId);
-        } else if (res.branches && res.branches.length > 0) {
-          selectedBranch = res.branches[0];
-        }
-
-        if (selectedBranch) {
-          setActiveBranch(selectedBranch);
-          localStorage.setItem('servora_active_branch_id', selectedBranch._id);
-        }
-      }
-    } catch (err) {
-      console.warn('[Auth] Session initialization notice:', err.message);
-      localStorage.removeItem('servora_token');
-      localStorage.removeItem('servora_user');
-      setUser(null);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [hydrateSession]);
 
   useEffect(() => {
     refreshAuth();
   }, [refreshAuth]);
 
+  // Staff Portal Login (rejects admin/superadmin on server)
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
     if (res.success) {
-      localStorage.setItem('servora_token', res.token);
-      localStorage.setItem('servora_user', JSON.stringify(res.user));
-      setToken(res.token);
-      setUser(res.user);
-      setRestaurant(res.restaurant);
-      setBranches(res.branches || []);
-
-      const defaultBranch = res.branches?.find((b) => b._id === res.user.branchId) || res.branches?.[0] || null;
-      if (defaultBranch) {
-        setActiveBranch(defaultBranch);
-        localStorage.setItem('servora_active_branch_id', defaultBranch._id);
-      }
+      hydrateSession(res);
       return res;
     }
     throw new Error(res.message || 'Login failed');
   };
 
+  // Dedicated Admin Portal Login (rejects staff on server)
+  const adminLogin = async (email, password) => {
+    const res = await api.post('/auth/admin/login', { email, password });
+    if (res.success) {
+      hydrateSession(res);
+      return res;
+    }
+    throw new Error(res.message || 'Admin login failed');
+  };
+
   const registerRestaurant = async (payload) => {
     const res = await api.post('/auth/register-restaurant', payload);
     if (res.success) {
-      localStorage.setItem('servora_token', res.token);
-      localStorage.setItem('servora_user', JSON.stringify(res.user));
-      setToken(res.token);
       setUser(res.user);
       setRestaurant(res.restaurant);
       setBranches([res.branch]);
@@ -106,16 +99,19 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('servora_token');
-    localStorage.removeItem('servora_user');
+  const logout = async () => {
+    const wasAdminPortal = window.location.pathname.startsWith('/admin');
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Proceed with local state cleanup even if network call fails
+    }
     localStorage.removeItem('servora_active_branch_id');
-    setToken(null);
     setUser(null);
     setRestaurant(null);
     setBranches([]);
     setActiveBranch(null);
-    window.location.href = '/login';
+    window.location.href = wasAdminPortal ? '/admin/login' : '/login';
   };
 
   const updateProfile = async (data) => {
@@ -133,15 +129,16 @@ export const AuthProvider = ({ children }) => {
         restaurant,
         branches,
         activeBranch,
-        token,
         loading,
         login,
+        adminLogin,
         registerRestaurant,
         logout,
         switchBranch,
         updateProfile,
         refreshAuth,
         isAuthenticated: !!user,
+        isSuperadmin: user?.role === 'superadmin',
         isAdmin: user?.role === 'admin' || user?.role === 'superadmin',
         isManager: user?.role === 'manager' || user?.role === 'admin' || user?.role === 'superadmin',
         isCashier: user?.role === 'cashier',

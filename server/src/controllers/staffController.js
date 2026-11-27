@@ -1,5 +1,9 @@
 import { User } from '../models/User.js';
+import { Session } from '../models/Session.js';
+import { Branch } from '../models/Branch.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { ROLES } from '../config/constants.js';
+import { isValidEmail, validatePasswordStrength } from '../utils/sanitize.js';
 
 export const staffController = {
   async getStaff(req, res, next) {
@@ -33,7 +37,35 @@ export const staffController = {
         });
       }
 
-      const existing = await User.findOne({ email: email.toLowerCase() });
+      if (!isValidEmail(email)) {
+        return res.status(400).json({ success: false, message: 'Invalid email address.' });
+      }
+
+      const passwordError = validatePasswordStrength(password);
+      if (passwordError) {
+        return res.status(400).json({ success: false, message: passwordError });
+      }
+
+      // Prevent privilege escalation: only superadmin can create superadmin
+      if (role === ROLES.SUPERADMIN && req.user.role !== ROLES.SUPERADMIN) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Only platform superadmins can create superadmin accounts.',
+        });
+      }
+
+      if (!Object.values(ROLES).includes(role)) {
+        return res.status(400).json({ success: false, message: 'Invalid role specified.' });
+      }
+
+      if (branchId && req.restaurantId) {
+        const validBranch = await Branch.exists({ _id: branchId, restaurantId: req.restaurantId });
+        if (!validBranch) {
+          return res.status(400).json({ success: false, message: 'Selected branch does not belong to this restaurant.' });
+        }
+      }
+
+      const existing = await User.findOne({ email: email.toLowerCase().trim() });
       if (existing) {
         return res.status(409).json({
           success: false,
@@ -45,10 +77,20 @@ export const staffController = {
         restaurantId: req.restaurantId,
         branchId: branchId || null,
         name,
-        email: email.toLowerCase(),
+        email: email.toLowerCase().trim(),
         password,
         role,
         phone,
+      });
+
+      await AuditLog.create({
+        restaurantId: req.restaurantId,
+        userId: req.user._id,
+        userName: req.user.name,
+        action: 'STAFF_CREATED',
+        resource: 'User',
+        resourceId: staff._id.toString(),
+        details: { name: staff.name, email: staff.email, role: staff.role },
       });
 
       res.status(201).json({
@@ -71,14 +113,56 @@ export const staffController = {
         return res.status(404).json({ success: false, message: 'Staff member not found.' });
       }
 
+      if (role && role === ROLES.SUPERADMIN && req.user.role !== ROLES.SUPERADMIN) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Cannot assign superadmin role.',
+        });
+      }
+
+      if (role && !Object.values(ROLES).includes(role)) {
+        return res.status(400).json({ success: false, message: 'Invalid role specified.' });
+      }
+
+      if (branchId && req.restaurantId) {
+        const validBranch = await Branch.exists({ _id: branchId, restaurantId: req.restaurantId });
+        if (!validBranch) {
+          return res.status(400).json({ success: false, message: 'Selected branch does not belong to this restaurant.' });
+        }
+      }
+
       if (name) staff.name = name;
       if (role) staff.role = role;
       if (branchId !== undefined) staff.branchId = branchId || null;
       if (phone !== undefined) staff.phone = phone;
-      if (password) staff.password = password;
+      if (password) {
+        const passwordError = validatePasswordStrength(password);
+        if (passwordError) {
+          return res.status(400).json({ success: false, message: passwordError });
+        }
+        staff.password = password;
+      }
       if (isActive !== undefined) staff.isActive = isActive;
 
       await staff.save();
+
+      // Revoke all active sessions if deactivated or password changed
+      if (isActive === false || password) {
+        await Session.updateMany(
+          { userId: staff._id, isRevoked: false },
+          { isRevoked: true, revokedAt: new Date() }
+        );
+      }
+
+      await AuditLog.create({
+        restaurantId: req.restaurantId,
+        userId: req.user._id,
+        userName: req.user.name,
+        action: 'STAFF_UPDATED',
+        resource: 'User',
+        resourceId: staff._id.toString(),
+        details: { updatedFields: Object.keys(req.body).filter((k) => k !== 'password') },
+      });
 
       res.status(200).json({
         success: true,

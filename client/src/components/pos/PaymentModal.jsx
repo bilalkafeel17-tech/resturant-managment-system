@@ -5,9 +5,12 @@ import {
   CreditCard,
   CheckCircle2,
   Printer,
-  ArrowRight,
   ShieldCheck,
   AlertCircle,
+  ExternalLink,
+  Copy,
+  Check,
+  Lock,
 } from 'lucide-react';
 import { Modal } from '../common/Modal.jsx';
 import { Button } from '../common/Button.jsx';
@@ -25,11 +28,15 @@ export const PaymentModal = ({
   if (!orderData) return null;
 
   const toast = useToast();
-  const [method, setMethod] = useState('cash'); // 'cash', 'safepay', 'card'
+  const [method, setMethod] = useState('cash'); // 'cash', 'stripe', 'safepay', 'card'
   const [cashGiven, setCashGiven] = useState(orderData.grandTotal);
+  const [customerEmail, setCustomerEmail] = useState('');
   const [processing, setProcessing] = useState(false);
   const [completedPayment, setCompletedPayment] = useState(null);
   const [safepaySession, setSafepaySession] = useState(null);
+  const [stripeSession, setStripeSession] = useState(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCard, setCopiedCard] = useState(false);
 
   const grandTotal = orderData.grandTotal || 0;
   const changeReturned = Math.max(0, Number((Number(cashGiven || 0) - grandTotal).toFixed(2)));
@@ -38,7 +45,36 @@ export const PaymentModal = ({
     setCashGiven(grandTotal);
     setCompletedPayment(null);
     setSafepaySession(null);
-  }, [grandTotal, isOpen]);
+    setStripeSession(null);
+    setCustomerEmail(orderData.customerInfo?.email || '');
+  }, [grandTotal, isOpen, orderData]);
+
+  // Handle Stripe Checkout Session Initiation
+  const handleInitiateStripe = async (redirect = true) => {
+    setProcessing(true);
+    try {
+      const res = await api.post('/payments/initiate', {
+        orderId: orderData._id,
+        paymentMethod: 'stripe',
+        customerEmail: customerEmail || orderData.customerInfo?.email || undefined,
+        currency: orderData.currency || 'PKR',
+      });
+
+      if (res.success && res.session) {
+        setStripeSession(res.session);
+        if (redirect && res.session.checkoutUrl) {
+          toast.info('Redirecting to Stripe Checkout...');
+          window.location.href = res.session.checkoutUrl;
+        } else {
+          toast.success('Stripe Checkout session initialized!');
+        }
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to initiate Stripe session');
+    } finally {
+      setProcessing(false);
+    }
+  };
 
   // Handle Safepay Session Initiation
   const handleInitiateSafepay = async () => {
@@ -59,8 +95,13 @@ export const PaymentModal = ({
     }
   };
 
-  // Settle Payment
+  // Settle Payment for Cash / In-store Card
   const handleSettlePayment = async () => {
+    if (method === 'stripe') {
+      await handleInitiateStripe(true);
+      return;
+    }
+
     if (method === 'cash' && Number(cashGiven) < grandTotal) {
       toast.warning('Cash given cannot be less than the total amount due.');
       return;
@@ -91,6 +132,19 @@ export const PaymentModal = ({
       toast.error(err.message || 'Payment confirmation failed');
     } finally {
       setProcessing(false);
+    }
+  };
+
+  const copyToClipboard = (text, type = 'card') => {
+    navigator.clipboard.writeText(text);
+    if (type === 'card') {
+      setCopiedCard(true);
+      setTimeout(() => setCopiedCard(false), 2000);
+      toast.info('Test card number copied to clipboard!');
+    } else {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+      toast.info('Checkout link copied to clipboard!');
     }
   };
 
@@ -134,6 +188,23 @@ export const PaymentModal = ({
             </div>
           )}
 
+          {completedPayment.paymentMethod === 'stripe' && (
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs space-y-1.5 font-mono text-left">
+              <div className="flex justify-between text-emerald-900 font-bold">
+                <span>Provider:</span>
+                <span>Stripe Checkout</span>
+              </div>
+              <div className="flex justify-between text-charcoal-600">
+                <span>Amount:</span>
+                <span>{currencySymbol} {completedPayment.amount.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between text-charcoal-600 text-[11px] truncate">
+                <span>Ref:</span>
+                <span className="truncate max-w-[200px]">{completedPayment.transactionReference}</span>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-3 pt-2">
             <Button
               className="flex-1"
@@ -156,7 +227,7 @@ export const PaymentModal = ({
       ) : (
         <div className="space-y-5">
           {/* Method Selection Tabs */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               type="button"
               onClick={() => setMethod('cash')}
@@ -172,6 +243,19 @@ export const PaymentModal = ({
 
             <button
               type="button"
+              onClick={() => setMethod('stripe')}
+              className={`p-3 rounded-xl border text-center flex flex-col items-center gap-1.5 transition-all ${
+                method === 'stripe'
+                  ? 'border-indigo-600 bg-indigo-50 text-indigo-950 font-bold shadow-xs'
+                  : 'border-ivory-300 bg-white text-charcoal-700 hover:bg-ivory-100'
+              }`}
+            >
+              <CreditCard className="w-5 h-5 text-indigo-600" />
+              <span className="text-xs">Stripe</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMethod('safepay')}
               className={`p-3 rounded-xl border text-center flex flex-col items-center gap-1.5 transition-all ${
                 method === 'safepay'
@@ -180,7 +264,7 @@ export const PaymentModal = ({
               }`}
             >
               <Globe className="w-5 h-5 text-terracotta-600" />
-              <span className="text-xs">Safepay Online</span>
+              <span className="text-xs">Safepay</span>
             </button>
 
             <button
@@ -193,7 +277,7 @@ export const PaymentModal = ({
               }`}
             >
               <CreditCard className="w-5 h-5 text-forest-800" />
-              <span className="text-xs">POS Terminal</span>
+              <span className="text-xs">POS Card</span>
             </button>
           </div>
 
@@ -247,6 +331,82 @@ export const PaymentModal = ({
             </div>
           )}
 
+          {/* Stripe Gateway View */}
+          {method === 'stripe' && (
+            <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-indigo-950 font-bold">
+                  <Lock className="w-4 h-4 text-indigo-600" />
+                  <span>Stripe Checkout (One-Time Payment)</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 font-semibold text-[10px]">
+                  Test Mode
+                </span>
+              </div>
+
+              <p className="text-charcoal-600 leading-relaxed">
+                Accepts Visa, Mastercard, American Express, Apple Pay, and Google Pay via Stripe's hosted PCI-DSS Level 1 compliant checkout page.
+              </p>
+
+              {/* Customer Email Input for Receipt */}
+              <Input
+                label="Customer Email (for Stripe receipt)"
+                type="email"
+                placeholder="customer@example.com"
+                value={customerEmail}
+                onChange={(e) => setCustomerEmail(e.target.value)}
+              />
+
+              {/* Test Card Info Pill */}
+              <div className="p-2.5 rounded-lg bg-white border border-indigo-100 flex items-center justify-between text-[11px]">
+                <div className="space-y-0.5">
+                  <div className="text-charcoal-500 font-medium">Stripe Test Card:</div>
+                  <div className="font-mono font-bold text-indigo-900 tracking-wider">
+                    4242 •••• •••• 4242
+                  </div>
+                  <div className="text-[10px] text-charcoal-400">
+                    Expiry: Any future date • CVC: Any 3 digits
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard('4242424242424242', 'card')}
+                  className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition-colors flex items-center gap-1 font-sans text-[11px]"
+                  title="Copy Test Card Number"
+                >
+                  {copiedCard ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedCard ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              {/* Pre-initialized session options */}
+              {stripeSession && (
+                <div className="space-y-2 p-2.5 rounded-lg bg-white border border-indigo-200 font-mono text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-charcoal-500 truncate max-w-[180px]">ID: {stripeSession.sessionId}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(stripeSession.checkoutUrl, 'link')}
+                      className="text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+                    >
+                      {copiedLink ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+                    </button>
+                  </div>
+                  <a
+                    href={stripeSession.checkoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-1.5 w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold font-sans text-xs transition-colors"
+                  >
+                    <span>Open Checkout in New Tab</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Safepay Gateway View */}
           {method === 'safepay' && (
             <div className="p-4 rounded-xl bg-ivory-100 border border-ivory-300 space-y-3 text-xs">
@@ -277,15 +437,32 @@ export const PaymentModal = ({
             </div>
           )}
 
+          {/* POS Card Machine View */}
+          {method === 'card' && (
+            <div className="p-4 rounded-xl bg-ivory-100 border border-ivory-300 space-y-2 text-xs">
+              <div className="flex items-center gap-2 text-forest-950 font-bold">
+                <CreditCard className="w-4 h-4 text-forest-800" />
+                <span>Physical POS Terminal Swiped / Dipped</span>
+              </div>
+              <p className="text-charcoal-600 leading-relaxed">
+                Swipe or insert customer's card into the physical merchant countertop terminal. Confirm settlement below once approved by the bank machine.
+              </p>
+            </div>
+          )}
+
           {/* Settle Action Button */}
           <div className="pt-2">
             <Button
-              className="w-full font-bold shadow-md"
+              className={`w-full font-bold shadow-md ${
+                method === 'stripe' ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-transparent' : ''
+              }`}
               size="lg"
               onClick={handleSettlePayment}
               loading={processing}
             >
-              Complete Payment ({currencySymbol} {grandTotal.toLocaleString()})
+              {method === 'stripe'
+                ? `Pay with Stripe (${currencySymbol} ${grandTotal.toLocaleString()})`
+                : `Complete Payment (${currencySymbol} ${grandTotal.toLocaleString()})`}
             </Button>
           </div>
         </div>

@@ -4,13 +4,123 @@ import { AuditLog } from '../models/AuditLog.js';
 import { getPaymentAdapter } from '../services/paymentAdapters/paymentAdapterFactory.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS, ORDER_STATUS } from '../config/constants.js';
 
+/**
+ * Common handler for a verified successful Stripe checkout
+ */
+export async function handleSuccessfulStripeCheckout(session, io, fallbackUserId = null) {
+  const orderId = session.metadata?.orderId || session.client_reference_id;
+  if (!orderId) {
+    console.warn('[Stripe] Checkout session missing orderId in metadata or client_reference_id.');
+    return null;
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    console.warn(`[Stripe] Order ${orderId} not found.`);
+    return null;
+  }
+
+  const txnReference =
+    typeof session.payment_intent === 'object' && session.payment_intent !== null
+      ? session.payment_intent.id
+      : session.payment_intent || session.id;
+
+  const paymentAmount = session.amount_total ? session.amount_total / 100 : order.grandTotal;
+
+  // Find existing payment or create one
+  let payment = await Payment.findOne({
+    $or: [{ providerTrackerToken: session.id }, { transactionReference: txnReference }],
+  });
+
+  const processedById = session.metadata?.userId || fallbackUserId || order.cashierId || null;
+
+  if (payment) {
+    payment.status = PAYMENT_STATUS.PAID;
+    payment.transactionReference = txnReference;
+    payment.paidAt = payment.paidAt || new Date();
+    payment.providerMetadata = {
+      ...payment.providerMetadata,
+      stripeSessionId: session.id,
+      paymentIntentId: txnReference,
+      customerDetails: session.customer_details,
+      amountTotal: session.amount_total,
+      currency: session.currency,
+    };
+    if (processedById && !payment.processedBy) {
+      payment.processedBy = processedById;
+    }
+    await payment.save();
+  } else {
+    payment = await Payment.create({
+      restaurantId: order.restaurantId,
+      branchId: order.branchId,
+      orderId: order._id,
+      amount: paymentAmount,
+      currency: (session.currency || 'PKR').toUpperCase(),
+      paymentMethod: PAYMENT_METHODS.STRIPE,
+      status: PAYMENT_STATUS.PAID,
+      transactionReference: txnReference,
+      providerTrackerToken: session.id,
+      providerMetadata: {
+        stripeSessionId: session.id,
+        paymentIntentId: txnReference,
+        customerDetails: session.customer_details,
+        amountTotal: session.amount_total,
+        currency: session.currency,
+      },
+      processedBy: processedById,
+      paidAt: new Date(),
+    });
+  }
+
+  // Update Order payment status
+  if (order.paymentStatus !== PAYMENT_STATUS.PAID) {
+    order.paymentStatus = PAYMENT_STATUS.PAID;
+    order.paidAt = new Date();
+    await order.save();
+  }
+
+  // Audit Log
+  try {
+    await AuditLog.create({
+      restaurantId: order.restaurantId,
+      userId: payment.processedBy || null,
+      userName: session.customer_details?.name || session.metadata?.customerName || 'Stripe Customer',
+      action: 'PAYMENT_RECEIVED',
+      resource: 'Payment',
+      resourceId: payment._id.toString(),
+      details: {
+        orderNumber: order.orderNumber,
+        amount: paymentAmount,
+        method: PAYMENT_METHODS.STRIPE,
+        stripeSessionId: session.id,
+        transactionReference: txnReference,
+      },
+    });
+  } catch (logErr) {
+    console.error('[Stripe AuditLog Error]:', logErr.message);
+  }
+
+  // Emit Socket.IO Event
+  if (io) {
+    const room = `room:${order.restaurantId}:${order.branchId}`;
+    io.to(room).emit('payment_completed', {
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      payment,
+    });
+  }
+
+  return { order, payment };
+}
+
 export const paymentController = {
   /**
-   * Initiate Payment Session (Safepay / Cash / Card)
+   * Initiate Payment Session (Stripe / Safepay / Cash / Card)
    */
   async initiatePayment(req, res, next) {
     try {
-      const { orderId, paymentMethod = PAYMENT_METHODS.CASH, cashGiven = 0 } = req.body;
+      const { orderId, paymentMethod = PAYMENT_METHODS.CASH, cashGiven = 0, currency = 'PKR' } = req.body;
 
       const order = await Order.findOne({ _id: orderId, restaurantId: req.restaurantId });
       if (!order) {
@@ -25,10 +135,39 @@ export const paymentController = {
       const sessionResult = await adapter.createPaymentSession({
         order,
         amount: order.grandTotal,
-        currency: 'PKR',
+        currency,
         cashGiven,
-        customer: order.customerInfo,
+        customer: {
+          ...order.customerInfo,
+          email: req.body.customerEmail || order.customerInfo?.email,
+          userId: req.user?._id?.toString(),
+        },
+        clientUrl: process.env.CLIENT_URL || `${req.protocol}://${req.get('host')}`,
       });
+
+      // Track pending payment for Stripe
+      if (paymentMethod === PAYMENT_METHODS.STRIPE && sessionResult.sessionId) {
+        await Payment.findOneAndUpdate(
+          { providerTrackerToken: sessionResult.sessionId },
+          {
+            restaurantId: req.restaurantId,
+            branchId: order.branchId,
+            orderId: order._id,
+            amount: order.grandTotal,
+            currency: currency.toUpperCase(),
+            paymentMethod: PAYMENT_METHODS.STRIPE,
+            status: PAYMENT_STATUS.PENDING,
+            transactionReference: sessionResult.sessionId,
+            providerTrackerToken: sessionResult.sessionId,
+            processedBy: req.user?._id,
+            providerMetadata: {
+              checkoutUrl: sessionResult.checkoutUrl,
+              customer: order.customerInfo,
+            },
+          },
+          { upsert: true, new: true }
+        );
+      }
 
       res.status(200).json({
         success: true,
@@ -135,6 +274,118 @@ export const paymentController = {
         message: 'Payment processed successfully!',
         payment,
         order,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /**
+   * Webhook handler for Stripe Checkout callbacks
+   */
+  async handleStripeWebhook(req, res, next) {
+    try {
+      const signature = req.headers['stripe-signature'];
+      const adapter = getPaymentAdapter(PAYMENT_METHODS.STRIPE);
+
+      if (!signature) {
+        return res.status(400).json({ success: false, message: 'Missing Stripe signature header.' });
+      }
+
+      let event;
+      try {
+        event = adapter.verifyWebhookSignature({
+          rawBody: req.rawBody || req.body,
+          signature,
+        });
+      } catch (err) {
+        console.error('[Stripe Webhook Signature Verification Error]:', err.message);
+        return res.status(400).json({ success: false, message: `Webhook Signature Verification Error: ${err.message}` });
+      }
+
+      const io = req.app.get('io');
+
+      switch (event.type) {
+        case 'checkout.session.completed': {
+          const session = event.data.object;
+          if (session.payment_status === 'paid') {
+            await handleSuccessfulStripeCheckout(session, io);
+          }
+          break;
+        }
+
+        case 'checkout.session.async_payment_failed':
+        case 'payment_intent.payment_failed': {
+          const sessionOrIntent = event.data.object;
+          const trackerId = sessionOrIntent.id;
+          const payment = await Payment.findOneAndUpdate(
+            { $or: [{ providerTrackerToken: trackerId }, { transactionReference: trackerId }] },
+            {
+              status: PAYMENT_STATUS.FAILED,
+              notes: sessionOrIntent.last_payment_error?.message || 'Payment failed reported by Stripe',
+            },
+            { new: true }
+          );
+          if (payment) {
+            await Order.findByIdAndUpdate(payment.orderId, { paymentStatus: PAYMENT_STATUS.FAILED });
+          }
+          break;
+        }
+
+        case 'checkout.session.expired': {
+          const session = event.data.object;
+          await Payment.findOneAndUpdate(
+            { providerTrackerToken: session.id, status: PAYMENT_STATUS.PENDING },
+            { status: PAYMENT_STATUS.CANCELLED, notes: 'Stripe Checkout session expired' }
+          );
+          break;
+        }
+
+        default:
+          // Ignore unhandled event types
+          break;
+      }
+
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error('[Stripe Webhook Processing Error]:', error);
+      next(error);
+    }
+  },
+
+  /**
+   * Verify and fetch Stripe Checkout Session Status directly
+   * Verifies payment authenticity against Stripe API (never trusting frontend alone)
+   */
+  async getStripeSessionStatus(req, res, next) {
+    try {
+      const { sessionId } = req.params;
+      if (!sessionId) {
+        return res.status(400).json({ success: false, message: 'Session ID is required.' });
+      }
+
+      const adapter = getPaymentAdapter(PAYMENT_METHODS.STRIPE);
+      const statusData = await adapter.verifyPaymentStatus(sessionId);
+
+      if (statusData.isPaid) {
+        // Securely process checkout settlement
+        const io = req.app.get('io');
+        const result = await handleSuccessfulStripeCheckout(statusData.session, io, req.user?._id);
+
+        return res.status(200).json({
+          success: true,
+          isPaid: true,
+          status: statusData.status,
+          order: result?.order,
+          payment: result?.payment,
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        isPaid: false,
+        status: statusData.status,
+        message: 'Payment has not been settled yet.',
       });
     } catch (error) {
       next(error);

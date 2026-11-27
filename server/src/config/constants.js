@@ -10,12 +10,57 @@ export const ROLES = {
   KITCHEN: 'kitchen',             // Kitchen Display Staff
 };
 
+export const ADMIN_ROLES = [ROLES.SUPERADMIN, ROLES.ADMIN];
+export const STAFF_ROLES = [ROLES.MANAGER, ROLES.CASHIER, ROLES.KITCHEN];
+
 export const ROLE_HIERARCHY = {
   [ROLES.SUPERADMIN]: 100,
   [ROLES.ADMIN]: 80,
   [ROLES.MANAGER]: 60,
   [ROLES.CASHIER]: 40,
   [ROLES.KITCHEN]: 20,
+};
+
+export const ROLE_PERMISSIONS = {
+  [ROLES.SUPERADMIN]: [
+    'platform:manage_restaurants',
+    'admin:access_portal',
+    'branches:manage',
+    'staff:manage',
+    'settings:manage',
+    'audit:view',
+    'analytics:view',
+    'pos:operate',
+    'kitchen:operate',
+    'inventory:manage',
+  ],
+  [ROLES.ADMIN]: [
+    'admin:access_portal',
+    'branches:manage',
+    'staff:manage',
+    'settings:manage',
+    'audit:view',
+    'analytics:view',
+    'pos:operate',
+    'kitchen:operate',
+    'inventory:manage',
+  ],
+  [ROLES.MANAGER]: [
+    'analytics:view',
+    'pos:operate',
+    'kitchen:operate',
+    'inventory:manage',
+    'staff:view',
+  ],
+  [ROLES.CASHIER]: [
+    'pos:operate',
+    'orders:manage',
+    'tables:manage',
+    'payments:collect',
+  ],
+  [ROLES.KITCHEN]: [
+    'kitchen:operate',
+  ],
 };
 
 export const ORDER_TYPES = {
@@ -55,6 +100,7 @@ export const ITEM_STATUS = {
 
 export const PAYMENT_STATUS = {
   UNPAID: 'unpaid',
+  PENDING: 'pending',
   PARTIALLY_PAID: 'partially_paid',
   PAID: 'paid',
   REFUNDED: 'refunded',
@@ -64,6 +110,7 @@ export const PAYMENT_STATUS = {
 
 export const PAYMENT_METHODS = {
   CASH: 'cash',
+  STRIPE: 'stripe',
   SAFEPAY: 'safepay',
   CARD: 'card',
   BANK_TRANSFER: 'bank_transfer',
